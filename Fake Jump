@@ -1,0 +1,515 @@
+-- ELM HUB | Pop It Trading - Black Menu (Scam Jump + Auto Fake Jump)
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local CoreGui = game:GetService("CoreGui")
+
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+local ParentGui = pcall(function() return CoreGui.Name end) and CoreGui or PlayerGui
+
+if ParentGui:FindFirstChild("ELMHubBlackGui") then
+	ParentGui.ELMHubBlackGui:Destroy()
+end
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "ELMHubBlackGui"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.IgnoreGuiInset = true
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.Parent = ParentGui
+
+local FULL_SIZE = UDim2.new(0, 236, 0, 245)
+local MINI_SIZE = UDim2.new(0, 236, 0, 32)
+local isMinimized = false
+local isHopping = false
+local autoFakeJumpOn = false
+local scamJumpArmed = false
+
+local lastHeldInfo = {
+	Name = "None",
+	Id = "None",
+	RawId = nil,
+}
+
+local function GetHRP()
+	local char = LocalPlayer.Character
+	return char and char:FindFirstChild("HumanoidRootPart")
+end
+
+local function ExtractToolId(tool)
+	if not tool then return "None", nil end
+
+	for attrName, attrVal in pairs(tool:GetAttributes()) do
+		local lower = string.lower(tostring(attrName))
+		if string.find(lower, "id") and (type(attrVal) == "number" or tonumber(attrVal)) then
+			return tostring(attrVal), tostring(attrVal)
+		end
+	end
+
+	for _, desc in ipairs(tool:GetDescendants()) do
+		if desc:IsA("IntValue") or desc:IsA("NumberValue") or desc:IsA("StringValue") then
+			local lower = string.lower(desc.Name)
+			if string.find(lower, "id") and tostring(desc.Value) ~= "" then
+				return tostring(desc.Value), tostring(desc.Value)
+			end
+		end
+	end
+
+	local nameDigits = string.match(tool.Name, "(%d%d%d%d+)")
+	if nameDigits then
+		return nameDigits, nameDigits
+	end
+
+	for _, desc in ipairs(tool:GetDescendants()) do
+		if (desc:IsA("SpecialMesh") or desc:IsA("MeshPart")) and desc.MeshId ~= "" then
+			local mId = string.match(desc.MeshId, "(%d+)")
+			if mId then return "Mesh:" .. mId, mId end
+		end
+	end
+
+	return "No numeric ID", nil
+end
+
+local function UpdateHeldItem()
+	local char = LocalPlayer.Character
+	local heldTool = char and char:FindFirstChildWhichIsA("Tool")
+	if heldTool then
+		local displayId, rawId = ExtractToolId(heldTool)
+		lastHeldInfo.Name = heldTool.Name
+		lastHeldInfo.Id = displayId
+		lastHeldInfo.RawId = rawId
+		return true
+	end
+	return false
+end
+
+local function MatchesLockedItem(obj, targetNameLower, targetRawId)
+	local objLower = string.lower(obj.Name)
+	local nameMatch = (objLower == targetNameLower) or string.find(objLower, targetNameLower, 1, true)
+	local idMatch = targetRawId and string.find(obj.Name, targetRawId, 1, true)
+	return nameMatch or idMatch
+end
+
+local function EquipLockedToolNow(statusLabel)
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local hrp = GetHRP()
+	local backpack = LocalPlayer:FindFirstChild("Backpack")
+	if not hum or not hrp or not backpack then return false end
+
+	if lastHeldInfo.Name == "None" then
+		if statusLabel then statusLabel.Text = "Hold an item first to lock it" end
+		return false
+	end
+
+	local targetNameLower = string.lower(lastHeldInfo.Name)
+	local targetRawId = lastHeldInfo.RawId
+
+	-- Already in hand
+	local held = char:FindFirstChildWhichIsA("Tool")
+	if held and string.lower(held.Name) == targetNameLower then
+		if statusLabel then statusLabel.Text = "In hand: " .. held.Name end
+		return true
+	end
+
+	-- In Backpack -> equip straight to hand
+	for _, tool in ipairs(backpack:GetChildren()) do
+		if tool:IsA("Tool") then
+			local _, toolRawId = ExtractToolId(tool)
+			if string.lower(tool.Name) == targetNameLower or (targetRawId and toolRawId == targetRawId) then
+				pcall(function()
+					hum:EquipTool(tool)
+				end)
+				if statusLabel then statusLabel.Text = "Back in hand: " .. tool.Name end
+				return true
+			end
+		end
+	end
+
+	-- In Workspace -> pull/touch/equip immediately
+	for _, obj in ipairs(workspace:GetDescendants()) do
+		local fullLower = string.lower(obj:GetFullName())
+		if not string.find(fullLower, "shop") and not string.find(fullLower, "buy") and not string.find(fullLower, "store") then
+			if MatchesLockedItem(obj, targetNameLower, targetRawId) then
+				local part = obj:IsA("BasePart") and obj or obj:FindFirstChildWhichIsA("BasePart", true)
+				if part and not part:IsDescendantOf(char) then
+					if obj:IsA("Tool") then
+						local handle = obj:FindFirstChild("Handle")
+						if handle and handle:IsA("BasePart") then
+							pcall(function() handle.CFrame = hrp.CFrame end)
+						end
+						pcall(function()
+							obj.Parent = backpack
+							hum:EquipTool(obj)
+						end)
+					end
+
+					for _, desc in ipairs(obj:GetDescendants()) do
+						if desc:IsA("ClickDetector") and fireclickdetector then
+							pcall(fireclickdetector, desc)
+						elseif desc:IsA("ProximityPrompt") and fireproximityprompt then
+							pcall(fireproximityprompt, desc)
+						elseif desc:IsA("TouchTransmitter") and desc.Parent and desc.Parent:IsA("BasePart") and firetouchinterest then
+							pcall(function()
+								firetouchinterest(hrp, desc.Parent, 0)
+								firetouchinterest(hrp, desc.Parent, 1)
+							end)
+						end
+					end
+
+					if obj:IsA("BasePart") and firetouchinterest then
+						pcall(function()
+							firetouchinterest(hrp, obj, 0)
+							firetouchinterest(hrp, obj, 1)
+						end)
+					end
+
+					for _, tool in ipairs(backpack:GetChildren()) do
+						if tool:IsA("Tool") then
+							local _, toolRawId = ExtractToolId(tool)
+							if string.lower(tool.Name) == targetNameLower or (targetRawId and toolRawId == targetRawId) then
+								pcall(function() hum:EquipTool(tool) end)
+								if statusLabel then statusLabel.Text = "Back in hand: " .. tool.Name end
+								return true
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+
+	return false
+end
+
+-- Fake Jump ONLY (no item pickup or reclaim)
+local function DoFakeJumpOnly()
+	if isHopping then return end
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not hum then return end
+
+	isHopping = true
+	local baseHip = hum.HipHeight
+	local targetHip = baseHip + 4.5
+
+	local animateScript = char:FindFirstChild("Animate")
+	local animObj = animateScript and animateScript:FindFirstChild("jump") and animateScript.jump:FindFirstChildWhichIsA("Animation")
+	local track
+	if animObj then
+		local animator = hum:FindFirstChildOfClass("Animator") or Instance.new("Animator", hum)
+		track = animator:LoadAnimation(animObj)
+		track.Priority = Enum.AnimationPriority.Action
+		track:Play(0.08)
+	end
+
+	local up = TweenService:Create(hum, TweenInfo.new(0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		HipHeight = targetHip
+	})
+	local down = TweenService:Create(hum, TweenInfo.new(0.26, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+		HipHeight = baseHip
+	})
+	up:Play()
+	up.Completed:Wait()
+	down:Play()
+	down.Completed:Wait()
+
+	if track then track:Stop(0.12) end
+	hum.HipHeight = baseHip
+	isHopping = false
+end
+
+local MainFrame = Instance.new("Frame")
+MainFrame.Name = "MainFrame"
+MainFrame.Size = FULL_SIZE
+MainFrame.Position = UDim2.new(1, -248, 0, 60)
+MainFrame.BackgroundColor3 = Color3.fromRGB(12, 12, 15)
+MainFrame.BorderSizePixel = 0
+MainFrame.ClipsDescendants = true
+MainFrame.Parent = ScreenGui
+
+local MainCorner = Instance.new("UICorner")
+MainCorner.CornerRadius = UDim.new(0, 10)
+MainCorner.Parent = MainFrame
+
+local MainStroke = Instance.new("UIStroke")
+MainStroke.Color = Color3.fromRGB(45, 45, 55)
+MainStroke.Thickness = 1
+MainStroke.Parent = MainFrame
+
+local TopBar = Instance.new("Frame")
+TopBar.Name = "TopBar"
+TopBar.Size = UDim2.new(1, 0, 0, 32)
+TopBar.BackgroundColor3 = Color3.fromRGB(20, 20, 24)
+TopBar.BorderSizePixel = 0
+TopBar.Parent = MainFrame
+
+local TopCorner = Instance.new("UICorner")
+TopCorner.CornerRadius = UDim.new(0, 10)
+TopCorner.Parent = TopBar
+
+local TitleLabel = Instance.new("TextLabel")
+TitleLabel.Size = UDim2.new(1, -64, 1, 0)
+TitleLabel.Position = UDim2.new(0, 10, 0, 0)
+TitleLabel.BackgroundTransparency = 1
+TitleLabel.Text = "ELM HUB"
+TitleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+TitleLabel.Font = Enum.Font.GothamBold
+TitleLabel.TextSize = 12
+TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
+TitleLabel.Parent = TopBar
+
+local MinBtn = Instance.new("TextButton")
+MinBtn.Size = UDim2.new(0, 24, 0, 24)
+MinBtn.Position = UDim2.new(1, -54, 0.5, -12)
+MinBtn.BackgroundColor3 = Color3.fromRGB(32, 32, 38)
+MinBtn.Text = "-"
+MinBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+MinBtn.Font = Enum.Font.GothamBold
+MinBtn.TextSize = 14
+MinBtn.Parent = TopBar
+
+local MinCorner = Instance.new("UICorner")
+MinCorner.CornerRadius = UDim.new(0, 6)
+MinCorner.Parent = MinBtn
+
+local CloseBtn = Instance.new("TextButton")
+CloseBtn.Size = UDim2.new(0, 24, 0, 24)
+CloseBtn.Position = UDim2.new(1, -27, 0.5, -12)
+CloseBtn.BackgroundColor3 = Color3.fromRGB(130, 35, 45)
+CloseBtn.Text = "X"
+CloseBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+CloseBtn.Font = Enum.Font.GothamBold
+CloseBtn.TextSize = 11
+CloseBtn.Parent = TopBar
+
+local CloseCorner = Instance.new("UICorner")
+CloseCorner.CornerRadius = UDim.new(0, 6)
+CloseCorner.Parent = CloseBtn
+
+local HeldIdLabel = Instance.new("TextLabel")
+HeldIdLabel.Size = UDim2.new(1, -14, 0, 34)
+HeldIdLabel.Position = UDim2.new(0, 7, 0, 36)
+HeldIdLabel.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
+HeldIdLabel.Text = "Holding: None | ID: None"
+HeldIdLabel.TextColor3 = Color3.fromRGB(235, 235, 240)
+HeldIdLabel.Font = Enum.Font.GothamBold
+HeldIdLabel.TextSize = 10
+HeldIdLabel.TextWrapped = true
+HeldIdLabel.Parent = MainFrame
+
+local HeldCorner = Instance.new("UICorner")
+HeldCorner.CornerRadius = UDim.new(0, 6)
+HeldCorner.Parent = HeldIdLabel
+
+local StatusLabel = Instance.new("TextLabel")
+StatusLabel.Size = UDim2.new(1, -14, 0, 18)
+StatusLabel.Position = UDim2.new(0, 7, 0, 72)
+StatusLabel.BackgroundTransparency = 1
+StatusLabel.Text = "Ready"
+StatusLabel.TextColor3 = Color3.fromRGB(160, 160, 175)
+StatusLabel.Font = Enum.Font.GothamSemibold
+StatusLabel.TextSize = 10
+StatusLabel.TextTruncate = Enum.TextTruncate.AtEnd
+StatusLabel.Parent = MainFrame
+
+local Content = Instance.new("Frame")
+Content.Size = UDim2.new(1, -14, 1, -96)
+Content.Position = UDim2.new(0, 7, 0, 92)
+Content.BackgroundTransparency = 1
+Content.Parent = MainFrame
+
+local Layout = Instance.new("UIListLayout")
+Layout.Padding = UDim.new(0, 5)
+Layout.SortOrder = Enum.SortOrder.LayoutOrder
+Layout.Parent = Content
+
+local function AddButton(text, callback)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, 0, 0, 31)
+	btn.BackgroundColor3 = Color3.fromRGB(24, 24, 29)
+	btn.Text = text
+	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	btn.Font = Enum.Font.GothamSemibold
+	btn.TextSize = 11
+	btn.Parent = Content
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 6)
+	corner.Parent = btn
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(52, 52, 64)
+	stroke.Thickness = 1
+	stroke.Parent = btn
+
+	btn.MouseButton1Click:Connect(function()
+		task.spawn(callback)
+	end)
+	return btn
+end
+
+-- 1. Auto Fake Jump Toggle (No Reclaim)
+local AutoFakeJumpBtn
+AutoFakeJumpBtn = AddButton("Auto Fake Jump: OFF", function()
+	autoFakeJumpOn = not autoFakeJumpOn
+	AutoFakeJumpBtn.Text = autoFakeJumpOn and "Auto Fake Jump: ON" or "Auto Fake Jump: OFF"
+	AutoFakeJumpBtn.BackgroundColor3 = autoFakeJumpOn and Color3.fromRGB(34, 65, 45) or Color3.fromRGB(24, 24, 29)
+	StatusLabel.Text = autoFakeJumpOn and "Auto Fake Jump ON" or "Auto Fake Jump OFF"
+end)
+
+-- 2. Scam Jump Toggle (Arms on tap, makes you jump + puts item back in hand when you jump)
+local ScamJumpBtn
+ScamJumpBtn = AddButton("Scam Jump: OFF", function()
+	UpdateHeldItem()
+	scamJumpArmed = not scamJumpArmed
+	ScamJumpBtn.Text = scamJumpArmed and "Scam Jump: ARMED" or "Scam Jump: OFF"
+	ScamJumpBtn.BackgroundColor3 = scamJumpArmed and Color3.fromRGB(85, 38, 130) or Color3.fromRGB(24, 24, 29)
+	StatusLabel.Text = scamJumpArmed and "Scam Jump armed — jump now!" or "Scam Jump OFF"
+
+	-- Trigger a real jump when toggled ON so jumping immediately runs the reclaim
+	if scamJumpArmed then
+		local char = LocalPlayer.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if hum then
+			hum.Jump = true
+		end
+	end
+end)
+
+-- 3. Instant Hand Grab (one-shot, no loading loop)
+AddButton("Grab Item to Hand", function()
+	UpdateHeldItem()
+	EquipLockedToolNow(StatusLabel)
+end)
+
+-- Continuous Auto Fake Jump loop
+task.spawn(function()
+	while ScreenGui and ScreenGui.Parent do
+		if autoFakeJumpOn then
+			DoFakeJumpOnly()
+			task.wait(0.2)
+		else
+			task.wait(0.15)
+		end
+	end
+end)
+
+local activeJumpConn = nil
+local activeStateConn = nil
+local lastJumpFire = 0
+
+local function OnPlayerJump()
+	UpdateHeldItem()
+	if not scamJumpArmed then return end
+	local now = os.clock()
+	if now - lastJumpFire < 0.1 then return end
+	lastJumpFire = now
+
+	EquipLockedToolNow(StatusLabel)
+end
+
+local function HookHumanoidJump(char)
+	if activeJumpConn then
+		activeJumpConn:Disconnect()
+		activeJumpConn = nil
+	end
+	if activeStateConn then
+		activeStateConn:Disconnect()
+		activeStateConn = nil
+	end
+
+	local hum = char:WaitForChild("Humanoid")
+	activeJumpConn = hum.Jumping:Connect(function(active)
+		if active then
+			OnPlayerJump()
+		end
+	end)
+	activeStateConn = hum.StateChanged:Connect(function(_, newState)
+		if newState == Enum.HumanoidStateType.Jumping then
+			OnPlayerJump()
+		end
+	end)
+end
+
+local toolAddedConn = nil
+local function WatchCharacterTools(char)
+	if toolAddedConn then
+		toolAddedConn:Disconnect()
+		toolAddedConn = nil
+	end
+	UpdateHeldItem()
+	toolAddedConn = char.ChildAdded:Connect(function(child)
+		if child:IsA("Tool") then
+			local displayId, rawId = ExtractToolId(child)
+			lastHeldInfo.Name = child.Name
+			lastHeldInfo.Id = displayId
+			lastHeldInfo.RawId = rawId
+		end
+	end)
+end
+
+if LocalPlayer.Character then
+	task.spawn(HookHumanoidJump, LocalPlayer.Character)
+	WatchCharacterTools(LocalPlayer.Character)
+end
+LocalPlayer.CharacterAdded:Connect(function(char)
+	task.spawn(HookHumanoidJump, char)
+	WatchCharacterTools(char)
+end)
+
+task.spawn(function()
+	while ScreenGui and ScreenGui.Parent do
+		local holding = UpdateHeldItem()
+		local prefix = holding and "Holding: " or "Locked: "
+		HeldIdLabel.Text = prefix .. lastHeldInfo.Name .. "\nID: " .. lastHeldInfo.Id
+		task.wait(0.15)
+	end
+end)
+
+MinBtn.MouseButton1Click:Connect(function()
+	isMinimized = not isMinimized
+	MinBtn.Text = isMinimized and "+" or "-"
+	TweenService:Create(MainFrame, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Size = isMinimized and MINI_SIZE or FULL_SIZE
+	}):Play()
+end)
+
+CloseBtn.MouseButton1Click:Connect(function()
+	autoFakeJumpOn = false
+	scamJumpArmed = false
+	ScreenGui:Destroy()
+end)
+
+local dragging = false
+local dragStart, startPos
+
+local function BeginDrag(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = true
+		dragStart = input.Position
+		startPos = MainFrame.Position
+	end
+end
+
+TopBar.InputBegan:Connect(BeginDrag)
+MainFrame.InputBegan:Connect(BeginDrag)
+
+UserInputService.InputChanged:Connect(function(input)
+	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		local delta = input.Position - dragStart
+		MainFrame.Position = UDim2.new(
+			startPos.X.Scale, startPos.X.Offset + delta.X,
+			startPos.Y.Scale, startPos.Y.Offset + delta.Y
+		)
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = false
+	end
+end)
