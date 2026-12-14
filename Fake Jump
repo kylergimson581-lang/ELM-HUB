@@ -1,8 +1,9 @@
--- ELM HUB | Pop It Trading - Black Menu (Scam Jump + Auto Fake Jump)
+-- ELM HUB | Pop It Trading - Black Menu (Scam Reclaim Directly Into Hands)
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
 local CoreGui = game:GetService("CoreGui")
 
 local LocalPlayer = Players.LocalPlayer
@@ -21,17 +22,21 @@ ScreenGui.IgnoreGuiInset = true
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 ScreenGui.Parent = ParentGui
 
-local FULL_SIZE = UDim2.new(0, 236, 0, 245)
+local FULL_SIZE = UDim2.new(0, 236, 0, 308)
 local MINI_SIZE = UDim2.new(0, 236, 0, 32)
 local isMinimized = false
 local isHopping = false
 local autoFakeJumpOn = false
-local scamJumpArmed = false
+local scamJumpOn = false
+local scamAcceptArmed = false
+local lastScamTrigger = 0
+local reclaimToken = 0
+local cachedTargetObj = nil
 
 local lastHeldInfo = {
-	Name = "None",
-	Id = "None",
-	RawId = nil,
+	Name = "10048",
+	Id = "10048",
+	RawId = "10048",
 }
 
 local function GetHRP()
@@ -40,7 +45,7 @@ local function GetHRP()
 end
 
 local function ExtractToolId(tool)
-	if not tool then return "None", nil end
+	if not tool then return lastHeldInfo.Id or "None", lastHeldInfo.RawId end
 
 	for attrName, attrVal in pairs(tool:GetAttributes()) do
 		local lower = string.lower(tostring(attrName))
@@ -58,7 +63,7 @@ local function ExtractToolId(tool)
 		end
 	end
 
-	local nameDigits = string.match(tool.Name, "(%d%d%d%d+)")
+	local nameDigits = string.match(tool.Name, "(%d+)")
 	if nameDigits then
 		return nameDigits, nameDigits
 	end
@@ -70,7 +75,7 @@ local function ExtractToolId(tool)
 		end
 	end
 
-	return "No numeric ID", nil
+	return lastHeldInfo.Id or "No numeric ID", lastHeldInfo.RawId
 end
 
 local function UpdateHeldItem()
@@ -78,6 +83,9 @@ local function UpdateHeldItem()
 	local heldTool = char and char:FindFirstChildWhichIsA("Tool")
 	if heldTool then
 		local displayId, rawId = ExtractToolId(heldTool)
+		if lastHeldInfo.Name ~= heldTool.Name then
+			cachedTargetObj = nil
+		end
 		lastHeldInfo.Name = heldTool.Name
 		lastHeldInfo.Id = displayId
 		lastHeldInfo.RawId = rawId
@@ -89,103 +97,193 @@ end
 local function MatchesLockedItem(obj, targetNameLower, targetRawId)
 	local objLower = string.lower(obj.Name)
 	local nameMatch = (objLower == targetNameLower) or string.find(objLower, targetNameLower, 1, true)
-	local idMatch = targetRawId and string.find(obj.Name, targetRawId, 1, true)
+	local idMatch = targetRawId and (string.find(obj.Name, targetRawId, 1, true) ~= nil)
 	return nameMatch or idMatch
 end
 
-local function EquipLockedToolNow(statusLabel)
+local function DoNormalJump()
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not hum or hum.Health <= 0 then return false end
+	hum.Jump = true
+	pcall(function()
+		hum:ChangeState(Enum.HumanoidStateType.Jumping)
+	end)
+	return true
+end
+
+local function ForceEquipMatchingTool(hum, backpack, char, targetNameLower, targetRawId)
+	if not hum or not backpack then return false end
+
+	-- Already in hand
+	local held = char and char:FindFirstChildWhichIsA("Tool")
+	if held and MatchesLockedItem(held, targetNameLower, targetRawId) then
+		return true, "In hand: " .. held.Name
+	end
+
+	-- Equip from Backpack into hands
+	for _, tool in ipairs(backpack:GetChildren()) do
+		if tool:IsA("Tool") and MatchesLockedItem(tool, targetNameLower, targetRawId) then
+			pcall(function()
+				tool.Parent = char
+				hum:EquipTool(tool)
+			end)
+			local nowHeld = char and char:FindFirstChildWhichIsA("Tool")
+			if nowHeld and MatchesLockedItem(nowHeld, targetNameLower, targetRawId) then
+				return true, "In hand: " .. nowHeld.Name
+			end
+			return true, "Equipped: " .. tool.Name
+		end
+	end
+
+	return false, nil
+end
+
+local function InteractAndPullObject(obj, hrp, hum, backpack, char)
+	if not obj or not obj.Parent or obj:IsDescendantOf(char) then return end
+
+	if obj:IsA("Tool") then
+		local handle = obj:FindFirstChild("Handle") or obj:FindFirstChildWhichIsA("BasePart")
+		if handle and handle:IsA("BasePart") then
+			pcall(function()
+				handle.Anchored = false
+				handle.CFrame = hrp.CFrame * CFrame.new(0, 1.2, 0)
+			end)
+		end
+		pcall(function()
+			obj.Parent = backpack
+			obj.Parent = char
+			hum:EquipTool(obj)
+		end)
+		return
+	end
+
+	local part = obj:IsA("BasePart") and obj or obj:FindFirstChildWhichIsA("BasePart", true)
+	if part then
+		pcall(function()
+			part.Anchored = false
+			part.CFrame = hrp.CFrame * CFrame.new(0, 1.2, 0)
+		end)
+	end
+
+	for _, desc in ipairs(obj:GetDescendants()) do
+		if desc:IsA("BasePart") and firetouchinterest then
+			pcall(function()
+				firetouchinterest(hrp, desc, 0)
+				firetouchinterest(hrp, desc, 1)
+			end)
+		elseif desc:IsA("ClickDetector") and fireclickdetector then
+			pcall(fireclickdetector, desc)
+		elseif desc:IsA("ProximityPrompt") and fireproximityprompt then
+			pcall(fireproximityprompt, desc)
+		elseif desc:IsA("TouchTransmitter") and desc.Parent and desc.Parent:IsA("BasePart") and firetouchinterest then
+			pcall(function()
+				firetouchinterest(hrp, desc.Parent, 0)
+				firetouchinterest(hrp, desc.Parent, 1)
+			end)
+		end
+	end
+
+	if obj:IsA("BasePart") and firetouchinterest then
+		pcall(function()
+			firetouchinterest(hrp, obj, 0)
+			firetouchinterest(hrp, obj, 1)
+		end)
+	end
+end
+
+-- Pulls locked item back to player and equips it directly into hands
+local function PullAndEquipLockedItem()
 	local char = LocalPlayer.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local hrp = GetHRP()
 	local backpack = LocalPlayer:FindFirstChild("Backpack")
-	if not hum or not hrp or not backpack then return false end
-
-	if lastHeldInfo.Name == "None" then
-		if statusLabel then statusLabel.Text = "Hold an item first to lock it" end
-		return false
-	end
+	if not hum or not hrp or not backpack then return false, "Character not ready" end
 
 	local targetNameLower = string.lower(lastHeldInfo.Name)
 	local targetRawId = lastHeldInfo.RawId
 
-	-- Already in hand
-	local held = char:FindFirstChildWhichIsA("Tool")
-	if held and string.lower(held.Name) == targetNameLower then
-		if statusLabel then statusLabel.Text = "In hand: " .. held.Name end
-		return true
+	-- 1. Check hand / Backpack first
+	local eqOk, eqMsg = ForceEquipMatchingTool(hum, backpack, char, targetNameLower, targetRawId)
+	if eqOk then
+		return true, eqMsg
 	end
 
-	-- In Backpack -> equip straight to hand
-	for _, tool in ipairs(backpack:GetChildren()) do
-		if tool:IsA("Tool") then
-			local _, toolRawId = ExtractToolId(tool)
-			if string.lower(tool.Name) == targetNameLower or (targetRawId and toolRawId == targetRawId) then
-				pcall(function()
-					hum:EquipTool(tool)
-				end)
-				if statusLabel then statusLabel.Text = "Back in hand: " .. tool.Name end
-				return true
-			end
-		end
-	end
-
-	-- In Workspace -> pull/touch/equip immediately
-	for _, obj in ipairs(workspace:GetDescendants()) do
-		local fullLower = string.lower(obj:GetFullName())
-		if not string.find(fullLower, "shop") and not string.find(fullLower, "buy") and not string.find(fullLower, "store") then
+	-- 2. Check cached object or direct children of workspace
+	if cachedTargetObj and cachedTargetObj.Parent and not cachedTargetObj:IsDescendantOf(char) then
+		InteractAndPullObject(cachedTargetObj, hrp, hum, backpack, char)
+		local afterEq, afterMsg = ForceEquipMatchingTool(hum, backpack, char, targetNameLower, targetRawId)
+		if afterEq then return true, afterMsg end
+	else
+		cachedTargetObj = nil
+		local bestDist = 100
+		for _, obj in ipairs(workspace:GetChildren()) do
 			if MatchesLockedItem(obj, targetNameLower, targetRawId) then
 				local part = obj:IsA("BasePart") and obj or obj:FindFirstChildWhichIsA("BasePart", true)
 				if part and not part:IsDescendantOf(char) then
-					if obj:IsA("Tool") then
-						local handle = obj:FindFirstChild("Handle")
-						if handle and handle:IsA("BasePart") then
-							pcall(function() handle.CFrame = hrp.CFrame end)
-						end
-						pcall(function()
-							obj.Parent = backpack
-							hum:EquipTool(obj)
-						end)
-					end
-
-					for _, desc in ipairs(obj:GetDescendants()) do
-						if desc:IsA("ClickDetector") and fireclickdetector then
-							pcall(fireclickdetector, desc)
-						elseif desc:IsA("ProximityPrompt") and fireproximityprompt then
-							pcall(fireproximityprompt, desc)
-						elseif desc:IsA("TouchTransmitter") and desc.Parent and desc.Parent:IsA("BasePart") and firetouchinterest then
-							pcall(function()
-								firetouchinterest(hrp, desc.Parent, 0)
-								firetouchinterest(hrp, desc.Parent, 1)
-							end)
-						end
-					end
-
-					if obj:IsA("BasePart") and firetouchinterest then
-						pcall(function()
-							firetouchinterest(hrp, obj, 0)
-							firetouchinterest(hrp, obj, 1)
-						end)
-					end
-
-					for _, tool in ipairs(backpack:GetChildren()) do
-						if tool:IsA("Tool") then
-							local _, toolRawId = ExtractToolId(tool)
-							if string.lower(tool.Name) == targetNameLower or (targetRawId and toolRawId == targetRawId) then
-								pcall(function() hum:EquipTool(tool) end)
-								if statusLabel then statusLabel.Text = "Back in hand: " .. tool.Name end
-								return true
-							end
-						end
+					local dist = (part.Position - hrp.Position).Magnitude
+					if dist < bestDist then
+						bestDist = dist
+						cachedTargetObj = obj
 					end
 				end
 			end
 		end
+
+		if cachedTargetObj then
+			InteractAndPullObject(cachedTargetObj, hrp, hum, backpack, char)
+			local afterEq, afterMsg = ForceEquipMatchingTool(hum, backpack, char, targetNameLower, targetRawId)
+			if afterEq then return true, afterMsg end
+		end
 	end
 
-	return false
+	-- 3. Fallback scan across workspace descendants if nested inside a mat/model
+	for _, obj in ipairs(workspace:GetDescendants()) do
+		if MatchesLockedItem(obj, targetNameLower, targetRawId) then
+			local part = obj:IsA("BasePart") and obj or obj:FindFirstChildWhichIsA("BasePart", true)
+			if part and not part:IsDescendantOf(char) then
+				cachedTargetObj = obj
+				InteractAndPullObject(obj, hrp, hum, backpack, char)
+				local afterEq, afterMsg = ForceEquipMatchingTool(hum, backpack, char, targetNameLower, targetRawId)
+				if afterEq then return true, afterMsg end
+			end
+		end
+	end
+
+	return false, "Reclaiming " .. lastHeldInfo.Name .. " to hand..."
 end
 
--- Fake Jump ONLY (no item pickup or reclaim)
+local StatusLabel -- forward ref
+
+local function FastReclaimWindow(statusLabel)
+	reclaimToken += 1
+	local myToken = reclaimToken
+
+	local ok, msg = PullAndEquipLockedItem()
+	if ok then
+		if statusLabel and myToken == reclaimToken then statusLabel.Text = msg end
+		return
+	end
+
+	local deadline = os.clock() + 0.45
+	local step = 0
+	while os.clock() < deadline do
+		if myToken ~= reclaimToken or not ScreenGui or not ScreenGui.Parent then return end
+		step += 1
+		if step <= 6 then
+			RunService.RenderStepped:Wait()
+		else
+			RunService.Heartbeat:Wait()
+		end
+		local gotIt, latestMsg = PullAndEquipLockedItem()
+		if gotIt then
+			if statusLabel and myToken == reclaimToken then statusLabel.Text = latestMsg end
+			return
+		end
+	end
+end
+
+-- Normal-height Fake Jump
 local function DoFakeJumpOnly()
 	if isHopping then return end
 	local char = LocalPlayer.Character
@@ -194,7 +292,7 @@ local function DoFakeJumpOnly()
 
 	isHopping = true
 	local baseHip = hum.HipHeight
-	local targetHip = baseHip + 4.5
+	local targetHip = baseHip + 2.2
 
 	local animateScript = char:FindFirstChild("Animate")
 	local animObj = animateScript and animateScript:FindFirstChild("jump") and animateScript.jump:FindFirstChildWhichIsA("Animation")
@@ -206,10 +304,10 @@ local function DoFakeJumpOnly()
 		track:Play(0.08)
 	end
 
-	local up = TweenService:Create(hum, TweenInfo.new(0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+	local up = TweenService:Create(hum, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 		HipHeight = targetHip
 	})
-	local down = TweenService:Create(hum, TweenInfo.new(0.26, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+	local down = TweenService:Create(hum, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
 		HipHeight = baseHip
 	})
 	up:Play()
@@ -220,6 +318,51 @@ local function DoFakeJumpOnly()
 	if track then track:Stop(0.12) end
 	hum.HipHeight = baseHip
 	isHopping = false
+end
+
+local function TriggerRealAcceptAction()
+	local firedCount = 0
+	for _, desc in ipairs(PlayerGui:GetDescendants()) do
+		if not desc:IsDescendantOf(ScreenGui) and desc:IsA("GuiButton") then
+			local txt = string.lower(desc:IsA("TextButton") and (desc.Text or "") or desc.Name)
+			local col = desc.BackgroundColor3
+			local looksAccept = string.find(txt, "accept", 1, true)
+				or string.find(txt, "✓", 1, true)
+				or string.find(txt, "confirm", 1, true)
+				or (col and col.G > col.R + 0.2 and col.G > 0.35)
+
+			if looksAccept and desc.Visible then
+				if typeof(getconnections) == "function" then
+					for _, evName in ipairs({ "Activated", "MouseButton1Click", "MouseButton1Down" }) do
+						local ok, conns = pcall(getconnections, desc[evName])
+						if ok and type(conns) == "table" then
+							for _, conn in ipairs(conns) do
+								pcall(function() conn:Fire() end)
+								firedCount += 1
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	return firedCount
+end
+
+-- When another player jumps while Scam Accept is armed: jump at same time + pull item back into hands
+local function TriggerOnOtherPlayerJump(plrName)
+	if not scamAcceptArmed then return end
+	local now = os.clock()
+	if now - lastScamTrigger < 0.15 then return end
+	lastScamTrigger = now
+
+	DoNormalJump()
+	if StatusLabel then
+		StatusLabel.Text = (plrName or "Player") .. " jumped -> Pulling to hand..."
+	end
+	task.spawn(function()
+		FastReclaimWindow(StatusLabel)
+	end)
 end
 
 local MainFrame = Instance.new("Frame")
@@ -294,7 +437,7 @@ local HeldIdLabel = Instance.new("TextLabel")
 HeldIdLabel.Size = UDim2.new(1, -14, 0, 34)
 HeldIdLabel.Position = UDim2.new(0, 7, 0, 36)
 HeldIdLabel.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
-HeldIdLabel.Text = "Holding: None | ID: None"
+HeldIdLabel.Text = "Locked: 10048\nID: 10048"
 HeldIdLabel.TextColor3 = Color3.fromRGB(235, 235, 240)
 HeldIdLabel.Font = Enum.Font.GothamBold
 HeldIdLabel.TextSize = 10
@@ -305,7 +448,7 @@ local HeldCorner = Instance.new("UICorner")
 HeldCorner.CornerRadius = UDim.new(0, 6)
 HeldCorner.Parent = HeldIdLabel
 
-local StatusLabel = Instance.new("TextLabel")
+StatusLabel = Instance.new("TextLabel")
 StatusLabel.Size = UDim2.new(1, -14, 0, 18)
 StatusLabel.Position = UDim2.new(0, 7, 0, 72)
 StatusLabel.BackgroundTransparency = 1
@@ -329,7 +472,7 @@ Layout.Parent = Content
 
 local function AddButton(text, callback)
 	local btn = Instance.new("TextButton")
-	btn.Size = UDim2.new(1, 0, 0, 31)
+	btn.Size = UDim2.new(1, 0, 0, 30)
 	btn.BackgroundColor3 = Color3.fromRGB(24, 24, 29)
 	btn.Text = text
 	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -352,41 +495,82 @@ local function AddButton(text, callback)
 	return btn
 end
 
--- 1. Auto Fake Jump Toggle (No Reclaim)
+-- 1. Real Accept
+AddButton("Real Accept", function()
+	local count = TriggerRealAcceptAction()
+	StatusLabel.Text = count > 0 and ("Real Accept fired (" .. count .. ")") or "Real Accept pressed"
+end)
+
+-- 2. Scam Accept Toggle (when other player jumps, jumps at same time + pulls item into hands)
+local ScamAcceptBtn
+ScamAcceptBtn = AddButton("Scam Accept: OFF", function()
+	UpdateHeldItem()
+	scamAcceptArmed = not scamAcceptArmed
+	ScamAcceptBtn.Text = scamAcceptArmed and "Scam Accept: ARMED" or "Scam Accept: OFF"
+	ScamAcceptBtn.BackgroundColor3 = scamAcceptArmed and Color3.fromRGB(28, 95, 58) or Color3.fromRGB(24, 24, 29)
+	StatusLabel.Text = scamAcceptArmed and "Armed: sync jump + pull to hand" or "Scam Accept: OFF"
+end)
+
+-- 3. Auto Fake Jump Toggle
 local AutoFakeJumpBtn
 AutoFakeJumpBtn = AddButton("Auto Fake Jump: OFF", function()
 	autoFakeJumpOn = not autoFakeJumpOn
 	AutoFakeJumpBtn.Text = autoFakeJumpOn and "Auto Fake Jump: ON" or "Auto Fake Jump: OFF"
 	AutoFakeJumpBtn.BackgroundColor3 = autoFakeJumpOn and Color3.fromRGB(34, 65, 45) or Color3.fromRGB(24, 24, 29)
-	StatusLabel.Text = autoFakeJumpOn and "Auto Fake Jump ON" or "Auto Fake Jump OFF"
+	StatusLabel.Text = autoFakeJumpOn and "Auto Fake Jump: ON" or "Auto Fake Jump: OFF"
 end)
 
--- 2. Scam Jump Toggle (Arms on tap, makes you jump + puts item back in hand when you jump)
+-- 4. Scam Jump Toggle (jumps + pulls item into hands)
 local ScamJumpBtn
 ScamJumpBtn = AddButton("Scam Jump: OFF", function()
 	UpdateHeldItem()
-	scamJumpArmed = not scamJumpArmed
-	ScamJumpBtn.Text = scamJumpArmed and "Scam Jump: ARMED" or "Scam Jump: OFF"
-	ScamJumpBtn.BackgroundColor3 = scamJumpArmed and Color3.fromRGB(85, 38, 130) or Color3.fromRGB(24, 24, 29)
-	StatusLabel.Text = scamJumpArmed and "Scam Jump armed — jump now!" or "Scam Jump OFF"
+	scamJumpOn = not scamJumpOn
+	ScamJumpBtn.Text = scamJumpOn and "Scam Jump: ON" or "Scam Jump: OFF"
+	ScamJumpBtn.BackgroundColor3 = scamJumpOn and Color3.fromRGB(85, 38, 130) or Color3.fromRGB(24, 24, 29)
+	StatusLabel.Text = scamJumpOn and "Scam Jump: ON" or "Scam Jump: OFF"
 
-	-- Trigger a real jump when toggled ON so jumping immediately runs the reclaim
-	if scamJumpArmed then
-		local char = LocalPlayer.Character
-		local hum = char and char:FindFirstChildOfClass("Humanoid")
-		if hum then
-			hum.Jump = true
-		end
+	if scamJumpOn then
+		DoNormalJump()
+		task.spawn(function()
+			FastReclaimWindow(StatusLabel)
+		end)
 	end
 end)
 
--- 3. Instant Hand Grab (one-shot, no loading loop)
+-- 5. Grab Item to Hand
 AddButton("Grab Item to Hand", function()
 	UpdateHeldItem()
-	EquipLockedToolNow(StatusLabel)
+	task.spawn(function()
+		FastReclaimWindow(StatusLabel)
+	end)
 end)
 
--- Continuous Auto Fake Jump loop
+-- Watch other players jumping in the server while Scam Accept is armed
+local function HookOtherPlayer(plr)
+	if plr == LocalPlayer then return end
+	local function hookChar(char)
+		local hum = char:FindFirstChildOfClass("Humanoid") or char:WaitForChild("Humanoid", 10)
+		if not hum then return end
+		hum.Jumping:Connect(function(active)
+			if active and scamAcceptArmed then
+				TriggerOnOtherPlayerJump(plr.Name)
+			end
+		end)
+		hum.StateChanged:Connect(function(_, newState)
+			if newState == Enum.HumanoidStateType.Jumping and scamAcceptArmed then
+				TriggerOnOtherPlayerJump(plr.Name)
+			end
+		end)
+	end
+	if plr.Character then task.spawn(hookChar, plr.Character) end
+	plr.CharacterAdded:Connect(hookChar)
+end
+
+for _, plr in ipairs(Players:GetPlayers()) do
+	HookOtherPlayer(plr)
+end
+Players.PlayerAdded:Connect(HookOtherPlayer)
+
 task.spawn(function()
 	while ScreenGui and ScreenGui.Parent do
 		if autoFakeJumpOn then
@@ -400,51 +584,42 @@ end)
 
 local activeJumpConn = nil
 local activeStateConn = nil
-local lastJumpFire = 0
 
-local function OnPlayerJump()
+local function OnJumpTriggered()
 	UpdateHeldItem()
-	if not scamJumpArmed then return end
-	local now = os.clock()
-	if now - lastJumpFire < 0.1 then return end
-	lastJumpFire = now
-
-	EquipLockedToolNow(StatusLabel)
+	if not scamJumpOn then return end
+	task.spawn(function()
+		FastReclaimWindow(StatusLabel)
+	end)
 end
 
 local function HookHumanoidJump(char)
-	if activeJumpConn then
-		activeJumpConn:Disconnect()
-		activeJumpConn = nil
-	end
-	if activeStateConn then
-		activeStateConn:Disconnect()
-		activeStateConn = nil
-	end
+	if activeJumpConn then activeJumpConn:Disconnect() activeJumpConn = nil end
+	if activeStateConn then activeStateConn:Disconnect() activeStateConn = nil end
 
 	local hum = char:WaitForChild("Humanoid")
 	activeJumpConn = hum.Jumping:Connect(function(active)
 		if active then
-			OnPlayerJump()
+			OnJumpTriggered()
 		end
 	end)
 	activeStateConn = hum.StateChanged:Connect(function(_, newState)
 		if newState == Enum.HumanoidStateType.Jumping then
-			OnPlayerJump()
+			OnJumpTriggered()
 		end
 	end)
 end
 
 local toolAddedConn = nil
 local function WatchCharacterTools(char)
-	if toolAddedConn then
-		toolAddedConn:Disconnect()
-		toolAddedConn = nil
-	end
+	if toolAddedConn then toolAddedConn:Disconnect() toolAddedConn = nil end
 	UpdateHeldItem()
 	toolAddedConn = char.ChildAdded:Connect(function(child)
 		if child:IsA("Tool") then
 			local displayId, rawId = ExtractToolId(child)
+			if lastHeldInfo.Name ~= child.Name then
+				cachedTargetObj = nil
+			end
 			lastHeldInfo.Name = child.Name
 			lastHeldInfo.Id = displayId
 			lastHeldInfo.RawId = rawId
@@ -466,7 +641,7 @@ task.spawn(function()
 		local holding = UpdateHeldItem()
 		local prefix = holding and "Holding: " or "Locked: "
 		HeldIdLabel.Text = prefix .. lastHeldInfo.Name .. "\nID: " .. lastHeldInfo.Id
-		task.wait(0.15)
+		task.wait(0.2)
 	end
 end)
 
@@ -480,7 +655,8 @@ end)
 
 CloseBtn.MouseButton1Click:Connect(function()
 	autoFakeJumpOn = false
-	scamJumpArmed = false
+	scamJumpOn = false
+	scamAcceptArmed = false
 	ScreenGui:Destroy()
 end)
 
